@@ -1,20 +1,17 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// Na GitHub Pages aplikacja działa pod adresem /dormshare-system/
-const base = process.env.GITHUB_PAGES === 'true' ? '/dormshare-system/' : '/';
-
+// Produkcja: frontend budowany do frontend/dist i serwowany przez backend (Express) pod tym samym adresem.
+// Tryb deweloperski (npm run dev): zapytania /api są przekierowywane na backend na porcie 4000.
 export default defineConfig({
-  base,
   plugins: [react()],
   server: {
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:4000',
+        target: process.env.VITE_PROXY_TARGET || 'http://localhost:4000',
         changeOrigin: true,
       },
     },
   },
 });
-

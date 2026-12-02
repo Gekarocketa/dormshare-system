@@ -43,7 +43,7 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
 
         if (data.students && data.students.length > 0) {
           const defaultStudent =
-            data.students.find((s) => s.room_number === '214') || data.students[0];
+            data.students[0];
           setSelectedStudentByResource((prev) => {
             const next = { ...prev };
             data.equipment.forEach((item) => {
@@ -89,8 +89,8 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
       const response = await api.borrowEquipment({
         resourceId: item.id,
         userId,
-        durationHours: 3,
       });
+      const createdLoanId = response.loan?.id;
 
       const borrowedStudent =
         dashboard.students.find((s) => s.id === Number(userId)) || response.loan?.user;
@@ -100,18 +100,22 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
 
       showToast?.({
         type: 'success',
-        message: `Wydano: ${item.name} → Pokój ${borrowedStudent?.room_number || '214'}`,
+        message: response.message || `Wydano: ${item.name} → Pokój ${borrowedStudent?.room_number}`,
         undoLabel: 'Cofnij',
         duration: 5000,
         onUndo: async () => {
-          await api.restoreEquipmentState(item.id, 'AVAILABLE', null);
+          try {
+            await api.undoBorrow(createdLoanId);
+            showToast?.({
+              type: 'warning',
+              message: `Cofnięto wydanie sprzętu: ${item.name}`,
+              duration: 3500,
+            });
+          } catch (error) {
+            showToast?.({ type: 'error', message: error.message || 'Nie udało się cofnąć wydania.' });
+          }
           onDataChange?.();
           await fetchDashboard(false);
-          showToast?.({
-            type: 'warning',
-            message: `Cofnięto wydanie sprzętu: ${item.name}`,
-            duration: 3500,
-          });
         },
       });
     } catch (error) {
@@ -129,8 +133,11 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
     const previousLoanSnapshot = item.activeLoan ? { ...item.activeLoan } : null;
     try {
       setActionLoading(true);
-      const targetId = item.activeLoan ? item.activeLoan.id : item.id;
-      const response = await api.returnEquipment(targetId);
+      if (!item.activeLoan) {
+        throw new Error('Brak aktywnego wypożyczenia dla tego sprzętu.');
+      }
+      const response = await api.returnEquipment(item.activeLoan.id);
+      const returnedLoanId = response.loan?.id || item.activeLoan.id;
 
       onDataChange?.();
       await fetchDashboard(false);
@@ -143,14 +150,18 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
         undoLabel: 'Cofnij',
         duration: 5000,
         onUndo: async () => {
-          await api.restoreEquipmentState(item.id, 'BORROWED', previousLoanSnapshot);
+          try {
+            await api.reopenLoan(returnedLoanId);
+            showToast?.({
+              type: 'warning',
+              message: `Przywrócono wypożyczenie sprzętu: ${item.name}`,
+              duration: 3500,
+            });
+          } catch (error) {
+            showToast?.({ type: 'error', message: error.message || 'Nie udało się cofnąć zwrotu.' });
+          }
           onDataChange?.();
           await fetchDashboard(false);
-          showToast?.({
-            type: 'warning',
-            message: `Przywrócono wypożyczenie sprzętu: ${item.name}`,
-            duration: 3500,
-          });
         },
       });
     } catch (error) {
@@ -775,7 +786,7 @@ export default function PorterView({ showToast, syncVersion, onDataChange }) {
               <div className="flex justify-between pt-2 border-t border-slate-200">
                 <span className="text-[#475569]">Telefon wewnętrzny / kom.:</span>
                 <span className="font-mono font-bold text-[#0F172A]">
-                  {contactModalLoan.user?.phone || '+48 791 440 408'}
+                  {contactModalLoan.user?.phone || 'brak numeru'}
                 </span>
               </div>
               <div className="flex justify-between">

@@ -2,11 +2,10 @@ import React from 'react';
 
 export default function Navbar({
   role,
-  onSelectRole,
   studentTab,
   onSelectStudentTab,
   onLogoutClick,
-  userLabel = 'Pokój 214',
+  userLabel,
   userTitle,
   availableEquipmentCount,
   totalEquipmentCount,
@@ -35,17 +34,12 @@ export default function Navbar({
             </div>
           </div>
 
-          {/* Prawa strona: Pigułka "Pokój 214", przycisk "Wyloguj" (ghost) i Segmented Control "Tryb demo:" */}
+          {/* Prawa strona: pigułka z pokojem zalogowanego użytkownika i przycisk "Wyloguj" */}
           <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 ml-auto">
-            {/* Pigułka Pokój 214 */}
+            {/* Pigułka z pokojem / rolą */}
             <div
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/90 border border-slate-700 text-xs font-semibold text-slate-100"
-              title={
-                userTitle ||
-                (isStudent
-                  ? 'Zalogowany mieszkaniec: Yevhen Zaimenko (Pokój 214)'
-                  : 'Konto demonstracyjne: Pokój 214 / Portiernia')
-              }
+              title={userTitle}
             >
               <span className="w-2 h-2 rounded-full bg-[#059669]" aria-hidden="true" />
               <span>{userLabel}</span>
@@ -61,44 +55,6 @@ export default function Navbar({
               Wyloguj
             </button>
 
-            {/* Przełącznik widoku "Tryb demo:" z segmented control [Mieszkaniec | Portiernia] */}
-            <div className="flex items-center gap-2 bg-slate-950/70 p-1 rounded-[10px] border border-slate-800">
-              <span className="hidden md:inline-block text-xs font-medium text-slate-300 pl-2">
-                Tryb demo:
-              </span>
-              <div
-                role="group"
-                aria-label="Tryb demo — przełącznik widoku"
-                className="inline-flex items-center rounded-[8px]"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectRole('STUDENT')}
-                  aria-pressed={isStudent}
-                  aria-label="Przełącz na widok mieszkańca"
-                  className={`px-2.5 sm:px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-all duration-150 ${
-                    isStudent
-                      ? 'bg-[#4F46E5] text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                  }`}
-                >
-                  Mieszkaniec
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onSelectRole('PORTER')}
-                  aria-pressed={!isStudent}
-                  aria-label="Przełącz na widok portierni"
-                  className={`px-2.5 sm:px-3 py-1.5 rounded-[8px] text-xs font-semibold transition-all duration-150 ${
-                    !isStudent
-                      ? 'bg-[#4F46E5] text-white shadow-sm'
-                      : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                  }`}
-                >
-                  Portiernia
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>

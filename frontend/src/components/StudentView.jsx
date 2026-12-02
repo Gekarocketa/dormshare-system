@@ -25,34 +25,29 @@ function shiftDate(dateStr, days) {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-/**
- * Zwraca informację o stanie czasowym slotu dla wybranej daty:
- * - isPast: slot już minął (szary i nieaktywny)
- * - isCurrent: aktualnie trwający slot (oznaczony etykietą "Teraz")
- * - canCancel: czy do startu zostało >= 30 min (aktywny przycisk "Anuluj")
- */
-function getSlotTimingState(selectedDate, slotStr, todayStr) {
-  if (selectedDate > todayStr) {
-    return { isPast: false, isCurrent: false, canCancel: true };
-  }
-  if (selectedDate < todayStr) {
-    return { isPast: true, isCurrent: false, canCancel: false };
-  }
+const CANCEL_MIN_MINUTES_BEFORE_START = 30;
 
-  // Dla dzisiejszego dnia: prezentujemy realistyczny stan w ciągu dnia (16:00-18:00 jako "Teraz",
-  // 14:00-16:00 jako miniony, a 18:00-20:00 i 20:00-22:00 jako nadchodzące (>30 min do startu)).
-  if (slotStr === '14:00 - 16:00') {
-    return { isPast: true, isCurrent: false, canCancel: false };
-  }
-  if (slotStr === '16:00 - 18:00') {
-    return { isPast: false, isCurrent: true, canCancel: false };
-  }
-  return { isPast: false, isCurrent: false, canCancel: true };
+/**
+ * Zwraca informację o stanie czasowym slotu na podstawie aktualnego czasu:
+ * - isPast: slot już się zakończył (szary i nieaktywny)
+ * - isCurrent: slot właśnie trwa (etykieta "Teraz")
+ * - canCancel: do startu zostało >= 30 min (aktywny przycisk "Anuluj", WF-07)
+ */
+function getSlotTimingState(selectedDate, slotStr) {
+  const [startTime, endTime] = slotStr.split(' - ').map((t) => t.trim());
+  const start = new Date(`${selectedDate}T${startTime}:00`).getTime();
+  const end = new Date(`${selectedDate}T${endTime}:00`).getTime();
+  const now = Date.now();
+  return {
+    isPast: end <= now,
+    isCurrent: start <= now && now < end,
+    canCancel: start - now >= CANCEL_MIN_MINUTES_BEFORE_START * 60 * 1000,
+  };
 }
 
 // Stabilna referencja dla paska tygodniowego (czy slot danego dnia już minął)
 function isSlotPastForDate(dateStr, slotStr) {
-  return getSlotTimingState(dateStr, slotStr, getTodayDateString()).isPast;
+  return getSlotTimingState(dateStr, slotStr).isPast;
 }
 
 function getEquipmentIcon(name = '') {
@@ -90,6 +85,13 @@ export default function StudentView({
   syncVersion,
   onDataChange,
 }) {
+  // Odświeżanie stanu slotów co minutę ("Teraz", "Termin minął", możliwość anulowania)
+  const [, setClockTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setClockTick((t) => t + 1), 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+
   const todayStr = getTodayDateString();
   const [selectedDate, setSelectedDate] = useState(todayStr);
   const [mobileMachineId, setMobileMachineId] = useState(1);
@@ -172,7 +174,6 @@ export default function StudentView({
     try {
       setActionLoading(true);
       await api.createBooking({
-        userId: data.currentUser?.id,
         resourceId,
         bookingDate,
         timeSlot,
@@ -187,12 +188,7 @@ export default function StudentView({
       await fetchSlots(selectedDate, false);
     } catch (error) {
       setConfirmModal(null);
-      const msg =
-        error.status === 409
-          ? 'Wybrany termin został właśnie zajęty przez innego mieszkańca'
-          : error.status === 422
-          ? 'Przekroczono limit 2 rezerwacji w tygodniu'
-          : error.message || 'Wystąpił błąd podczas zapisywania rezerwacji.';
+      const msg = error.message || 'Wystąpił błąd podczas zapisywania rezerwacji.';
 
       showToast?.({
         type: 'error',
@@ -224,7 +220,7 @@ export default function StudentView({
     }
   };
 
-  const currentRoom = data.currentUser?.room_number || '214';
+  const currentRoom = data.currentUser?.room_number || '';
   const activeCount = data.userActiveBookingsCount;
   const weeklyLimit = data.weeklyLimit || 2;
   const limitReached = activeCount >= weeklyLimit;
@@ -909,6 +905,12 @@ export default function StudentView({
           </button>
         </div>
 
+        {(data.userBookings || []).length === 0 && (data.userLoans || []).length === 0 && (
+          <p className="text-sm text-[#475569] rounded-[12px] border border-dashed border-slate-300 p-4 text-center">
+            Nie masz jeszcze żadnych rezerwacji ani wypożyczeń. Wybierz wolny termin w grafiku powyżej.
+          </p>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           {/* Aktywne i minione rezerwacje pralni mieszkańca */}
           {(data.userBookings || []).map((b) => {
@@ -968,37 +970,62 @@ export default function StudentView({
             );
           })}
 
-          {/* Aktywne wypożyczenia sprzętu przez Pokój 214 */}
+          {/* Wypożyczenia sprzętu mieszkańca: aktywne + ostatnio zwrócone (historia, WF-12) */}
           {(data.userLoans || []).map((loan) => {
-            const dueStr = loan.due_at
-              ? new Date(loan.due_at).toLocaleTimeString('pl-PL', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
+            const formatTime = (iso) =>
+              iso
+                ? new Date(iso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+                : '';
+            const isReturned = loan.status === 'RETURNED';
+            const isLate = !isReturned && loan.isOverdue;
+            const returnedDate = isReturned
+              ? new Date(loan.returned_at).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit' })
               : '';
             return (
               <div
                 key={`loan-${loan.id}`}
-                className="rounded-[12px] border border-[#FDE68A] bg-[#FFFBEB]/70 p-3.5 flex items-center justify-between gap-3"
+                className={`rounded-[12px] border p-3.5 flex items-center justify-between gap-3 ${
+                  isReturned
+                    ? 'bg-slate-50 border-slate-200'
+                    : isLate
+                    ? 'bg-[#FEF2F2]/70 border-[#FECACA]'
+                    : 'bg-[#FFFBEB]/70 border-[#FDE68A]'
+                }`}
               >
                 <div className="flex items-start gap-2.5 min-w-0">
                   <span
-                    className="w-8 h-8 rounded-[8px] bg-[#D97706] text-white flex items-center justify-center text-xs font-bold shrink-0"
+                    className={`w-8 h-8 rounded-[8px] flex items-center justify-center text-xs font-bold shrink-0 ${
+                      isReturned
+                        ? 'bg-slate-200 text-[#475569]'
+                        : isLate
+                        ? 'bg-[#DC2626] text-white'
+                        : 'bg-[#D97706] text-white'
+                    }`}
                     aria-hidden="true"
                   >
-                    🧰
+                    {isReturned ? '✓' : '🧰'}
                   </span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-xs sm:text-sm font-bold text-[#0F172A]">
                         {loan.resource?.name}
                       </span>
-                      <span className="text-xs px-2 py-0.5 rounded-full font-semibold bg-[#FFFBEB] text-[#D97706] border border-[#FDE68A]">
-                        Wypożyczony
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full font-semibold border ${
+                          isReturned
+                            ? 'bg-slate-200/80 text-[#475569] border-slate-200'
+                            : isLate
+                            ? 'bg-[#FEF2F2] text-[#DC2626] border-[#FECACA]'
+                            : 'bg-[#FFFBEB] text-[#D97706] border-[#FDE68A]'
+                        }`}
+                      >
+                        {isReturned ? 'Zwrócony' : isLate ? 'Po terminie' : 'Wypożyczony'}
                       </span>
                     </div>
                     <div className="text-xs text-[#475569] mt-0.5 font-medium">
-                      Zwrot na portiernię do godz. {dueStr}
+                      {isReturned
+                        ? `Zwrócono ${returnedDate} o ${formatTime(loan.returned_at)}`
+                        : `Zwrot na portiernię do godz. ${formatTime(loan.due_at)}`}
                     </div>
                   </div>
                 </div>

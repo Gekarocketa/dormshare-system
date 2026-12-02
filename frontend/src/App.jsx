@@ -3,7 +3,7 @@ import Navbar from './components/Navbar';
 import StudentView from './components/StudentView';
 import PorterView from './components/PorterView';
 import LoginPage from './pages/LoginPage';
-import { api } from './api';
+import { api, hasAuthToken, onUnauthorized } from './api';
 
 const SESSION_KEY = 'dormshare.session';
 
@@ -26,8 +26,11 @@ function saveSession(user) {
 }
 
 export default function App() {
-  const [sessionUser, setSessionUser] = useState(() => loadSession());
-  const [role, setRole] = useState(() => loadSession()?.role || 'STUDENT'); // 'STUDENT' | 'PORTER'
+  // Użytkownik przywracany z sesji tylko, jeśli jest token; i tak jest weryfikowany przez GET /api/auth/me
+  const [sessionUser, setSessionUser] = useState(() => (hasAuthToken() ? loadSession() : null));
+  const [checkingSession, setCheckingSession] = useState(() => hasAuthToken());
+  const [loginNotice, setLoginNotice] = useState('');
+  const role = sessionUser?.role || 'STUDENT'; // rola wynika wyłącznie z zalogowanego konta (WF-02)
   const [studentTab, setStudentTab] = useState('LAUNDRY'); // 'LAUNDRY' | 'EQUIPMENT'
   const [toast, setToast] = useState(null); // { id, type: 'success' | 'error' | 'warning', message, undoLabel, onUndo, duration }
   const [equipmentCounts, setEquipmentCounts] = useState({ available: 2, total: 4 });
@@ -49,11 +52,50 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  const handleSessionExpired = useCallback((message) => {
+    saveSession(null);
+    setSessionUser(null);
+    setToast(null);
+    setLoginNotice(message || 'Sesja wygasła. Zaloguj się ponownie.');
+  }, []);
+
+  // 401 z dowolnego zapytania → powrót do ekranu logowania
+  useEffect(() => {
+    onUnauthorized(handleSessionExpired);
+    return () => onUnauthorized(null);
+  }, [handleSessionExpired]);
+
+  // Weryfikacja zapamiętanej sesji po odświeżeniu strony
+  useEffect(() => {
+    if (!checkingSession) return;
+    let cancelled = false;
+    api
+      .me()
+      .then((user) => {
+        if (cancelled) return;
+        saveSession(user);
+        setSessionUser(user);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        api.logout();
+        saveSession(null);
+        setSessionUser(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingSession(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [checkingSession]);
+
+  // Licznik "X/Y wolne" w zakładce sprzętu mieszkańca
   const refreshEquipmentCounts = useCallback(async () => {
     try {
-      const dash = await api.getPorterDashboard();
-      const total = dash.equipment.length;
-      const available = dash.equipment.filter((e) => e.status === 'AVAILABLE').length;
+      const data = await api.getLaundrySlots();
+      const total = data.equipment.length;
+      const available = data.equipment.filter((e) => e.status === 'AVAILABLE').length;
       setEquipmentCounts({ available, total });
     } catch {
       // Ignoruj błąd pomocniczego licznika
@@ -61,8 +103,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!sessionUser || checkingSession || sessionUser.role !== 'STUDENT') return;
     refreshEquipmentCounts();
-  }, [role, studentTab, syncVersion, refreshEquipmentCounts]);
+  }, [sessionUser, checkingSession, studentTab, syncVersion, refreshEquipmentCounts]);
 
   const notifyDataChanged = useCallback(() => {
     setSyncVersion((v) => v + 1);
@@ -71,7 +114,7 @@ export default function App() {
   const handleLogin = (user) => {
     saveSession(user);
     setSessionUser(user);
-    setRole(user.role);
+    setLoginNotice('');
     setStudentTab('LAUNDRY');
     showToast({
       type: 'success',
@@ -84,20 +127,29 @@ export default function App() {
   };
 
   const handleLogoutClick = () => {
+    api.logout();
     saveSession(null);
     setSessionUser(null);
     setToast(null);
+    setLoginNotice('');
   };
 
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm font-semibold text-[#475569]">
+        Ładowanie…
+      </div>
+    );
+  }
+
   if (!sessionUser) {
-    return <LoginPage onLogin={handleLogin} />;
+    return <LoginPage onLogin={handleLogin} notice={loginNotice} />;
   }
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F1F5F9] text-[#0F172A] overflow-x-hidden">
       <Navbar
         role={role}
-        onSelectRole={setRole}
         studentTab={studentTab}
         onSelectStudentTab={setStudentTab}
         onLogoutClick={handleLogoutClick}
@@ -195,8 +247,8 @@ export default function App() {
             Aktywny widok:{' '}
             <strong className="text-[#0F172A]">
               {role === 'STUDENT'
-                ? 'Mieszkaniec — Pokój 214 (Yevhen Zaimenko)'
-                : 'Portiernia — Dyżurny (Jan Kowalski)'}
+                ? `Mieszkaniec — Pokój ${sessionUser.room_number} (${sessionUser.full_name})`
+                : `Portiernia — Dyżurny (${sessionUser.full_name})`}
             </strong>
           </span>
         </div>

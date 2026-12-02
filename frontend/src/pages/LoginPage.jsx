@@ -1,32 +1,22 @@
 import React, { useState } from 'react';
+import { api } from '../api';
 
 /**
- * Konta demonstracyjne (zgodne z danymi startowymi w api.js / prisma/seed.js).
- * Właściwa weryfikacja JWT + bcrypt jest po stronie backendu — tutaj
- * wykonujemy tylko walidację formularza i wybór roli dla wersji MVP.
+ * Konta testowe z danych startowych (backend/prisma/seed.js).
+ * Logowanie jest weryfikowane przez backend (bcrypt + JWT) — tu podpowiadamy tylko e-mail i hasło.
+ * Podpowiedzi można wyłączyć zmienną VITE_SHOW_TEST_ACCOUNTS=false przy budowaniu.
  */
-export const DEMO_ACCOUNTS = [
-  {
-    email: 'student214@dorm.pl',
-    password: 'demo123',
-    role: 'STUDENT',
-    label: 'Mieszkaniec',
-    full_name: 'Yevhen Zaimenko',
-    room_number: '214',
-  },
-  {
-    email: 'portier@dorm.pl',
-    password: 'demo123',
-    role: 'PORTER',
-    label: 'Portiernia',
-    full_name: 'Jan Kowalski',
-    room_number: 'Portiernia',
-  },
+const SHOW_TEST_ACCOUNTS = import.meta.env.VITE_SHOW_TEST_ACCOUNTS !== 'false';
+const TEST_PASSWORD = 'demo123';
+const TEST_ACCOUNTS = [
+  { email: 'student214@dorm.pl', label: 'Mieszkaniec — pokój 214' },
+  { email: 'student105@dorm.pl', label: 'Mieszkaniec — pokój 105' },
+  { email: 'portier@dorm.pl', label: 'Portiernia' },
 ];
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export default function LoginPage({ onLogin }) {
+export default function LoginPage({ onLogin, notice = '' }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -50,26 +40,19 @@ export default function LoginPage({ onLogin }) {
     if (!validate()) return;
 
     setSubmitting(true);
-    // Krótkie opóźnienie, aby stan ładowania był widoczny (symulacja żądania)
-    await new Promise((resolve) => setTimeout(resolve, 350));
-
-    const account = DEMO_ACCOUNTS.find(
-      (a) => a.email === email.trim().toLowerCase() && a.password === password
-    );
-
-    setSubmitting(false);
-    if (!account) {
-      setFormError('Nieprawidłowy e-mail lub hasło.');
-      return;
+    try {
+      const user = await api.login(email.trim().toLowerCase(), password);
+      onLogin(user);
+    } catch (error) {
+      setFormError(error.message || 'Nie udało się zalogować.');
+    } finally {
+      setSubmitting(false);
     }
-
-    const { password: _omit, ...user } = account;
-    onLogin(user);
   };
 
   const fillDemo = (account) => {
     setEmail(account.email);
-    setPassword(account.password);
+    setPassword(TEST_PASSWORD);
     setErrors({});
     setFormError('');
   };
@@ -105,6 +88,15 @@ export default function LoginPage({ onLogin }) {
             <p className="text-sm text-[#475569] mt-1">
               Rezerwacja pralni i wypożyczanie sprzętu w akademiku.
             </p>
+
+            {notice && !formError && (
+              <div
+                role="status"
+                className="mt-4 rounded-[8px] border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2.5 text-sm font-semibold text-[#92400E]"
+              >
+                {notice}
+              </div>
+            )}
 
             {formError && (
               <div
@@ -179,25 +171,27 @@ export default function LoginPage({ onLogin }) {
             </form>
           </div>
 
-          {/* Szybki wybór konta demonstracyjnego */}
-          <div className="mt-4 ds-card p-4">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#475569]">
-              Konta demonstracyjne (hasło: demo123)
-            </p>
-            <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {DEMO_ACCOUNTS.map((account) => (
-                <button
-                  key={account.email}
-                  type="button"
-                  onClick={() => fillDemo(account)}
-                  className="interactive-lift text-left rounded-[8px] border border-slate-200 bg-slate-50 hover:bg-white px-3 py-2.5"
-                >
-                  <span className="block text-sm font-semibold">{account.label}</span>
-                  <span className="block text-xs text-[#475569] truncate">{account.email}</span>
-                </button>
-              ))}
+          {/* Szybki wybór konta testowego */}
+          {SHOW_TEST_ACCOUNTS && (
+            <div className="mt-4 ds-card p-4">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#475569]">
+                Konta testowe (hasło: {TEST_PASSWORD})
+              </p>
+              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {TEST_ACCOUNTS.map((account) => (
+                  <button
+                    key={account.email}
+                    type="button"
+                    onClick={() => fillDemo(account)}
+                    className="interactive-lift text-left rounded-[8px] border border-slate-200 bg-slate-50 hover:bg-white px-3 py-2.5"
+                  >
+                    <span className="block text-sm font-semibold">{account.label}</span>
+                    <span className="block text-xs text-[#475569] truncate">{account.email}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </main>
     </div>
