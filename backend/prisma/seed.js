@@ -10,8 +10,6 @@ require('dotenv').config();
 const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 
-const prisma = new PrismaClient();
-const RESET = process.argv.includes('--reset');
 const SEED_PASSWORD = process.env.SEED_PASSWORD || 'demo123';
 
 function toDateString(date) {
@@ -23,16 +21,22 @@ function toDateString(date) {
 
 const HOUR = 60 * 60 * 1000;
 
-async function main() {
+/**
+ * Wgrywa dane startowe. Eksportowane, aby testy mogły odtwarzać stan bazy przed każdym scenariuszem.
+ * @param {PrismaClient} prisma
+ * @param {{ reset?: boolean, silent?: boolean }} options
+ */
+async function seedDatabase(prisma, { reset = false, silent = false } = {}) {
+  const log = silent ? () => {} : console.log;
   const existingUsers = await prisma.user.count();
-  if (existingUsers > 0 && !RESET) {
-    console.log(
+  if (existingUsers > 0 && !reset) {
+    log(
       `[seed] Baza zawiera już dane (${existingUsers} użytkowników) — pomijam. Użyj "npm run db:reset", aby wgrać dane od nowa.`
     );
     return;
   }
 
-  console.log('[seed] Wgrywanie danych startowych DormShare...');
+  log('[seed] Wgrywanie danych startowych DormShare...');
 
   await prisma.equipmentLoan.deleteMany();
   await prisma.laundryBooking.deleteMany();
@@ -135,17 +139,24 @@ async function main() {
     },
   });
 
-  console.log('[seed] Gotowe. Konta (hasło: %s):', SEED_PASSWORD);
+  log('[seed] Gotowe. Konta (hasło: %s):', SEED_PASSWORD);
   [student105, student214, student312, student408, porter].forEach((u) =>
-    console.log(`  - ${u.email} (${u.role === 'PORTER' ? 'Portiernia' : `Pokój ${u.room_number}`})`)
+    log(`  - ${u.email} (${u.role === 'PORTER' ? 'Portiernia' : `Pokój ${u.room_number}`})`)
   );
+
+  return { student105, student214, student312, student408, porter };
 }
 
-main()
-  .catch((e) => {
-    console.error('[seed] Błąd podczas wgrywania danych:', e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+if (require.main === module) {
+  const prisma = new PrismaClient();
+  seedDatabase(prisma, { reset: process.argv.includes('--reset') })
+    .catch((e) => {
+      console.error('[seed] Błąd podczas wgrywania danych:', e);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}
+
+module.exports = { seedDatabase, SEED_PASSWORD };

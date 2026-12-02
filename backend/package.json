@@ -10,7 +10,9 @@
     "db:push": "prisma db push",
     "db:setup": "prisma db push && node prisma/seed.js",
     "db:reset": "prisma db push && node prisma/seed.js --reset",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "test": "jest --runInBand",
+    "test:unit": "jest --runInBand tests/unit"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
@@ -26,5 +28,9 @@
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.3.2"
   }
 }
