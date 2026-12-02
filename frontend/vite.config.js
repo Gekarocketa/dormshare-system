@@ -14,4 +14,11 @@ export default defineConfig({
       },
     },
   },
+  // Testy komponentów (Vitest + Testing Library) — szczegóły: docs/07-testy.md
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: './src/test/setup.js',
+    env: { TZ: 'Europe/Warsaw' },
+  },
 });

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { api, getTodayDateString } from '../api';
 import WeekStrip from './WeekStrip';
+import { getSlotTimingState } from '../utils/slots';
 
 function formatPolishDate(dateStr) {
   if (!dateStr) return '';
@@ -23,26 +24,6 @@ function shiftDate(dateStr, days) {
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   const dd = String(d.getDate()).padStart(2, '0');
   return `${yyyy}-${mm}-${dd}`;
-}
-
-const CANCEL_MIN_MINUTES_BEFORE_START = 30;
-
-/**
- * Zwraca informację o stanie czasowym slotu na podstawie aktualnego czasu:
- * - isPast: slot już się zakończył (szary i nieaktywny)
- * - isCurrent: slot właśnie trwa (etykieta "Teraz")
- * - canCancel: do startu zostało >= 30 min (aktywny przycisk "Anuluj", WF-07)
- */
-function getSlotTimingState(selectedDate, slotStr) {
-  const [startTime, endTime] = slotStr.split(' - ').map((t) => t.trim());
-  const start = new Date(`${selectedDate}T${startTime}:00`).getTime();
-  const end = new Date(`${selectedDate}T${endTime}:00`).getTime();
-  const now = Date.now();
-  return {
-    isPast: end <= now,
-    isCurrent: start <= now && now < end,
-    canCancel: start - now >= CANCEL_MIN_MINUTES_BEFORE_START * 60 * 1000,
-  };
 }
 
 // Stabilna referencja dla paska tygodniowego (czy slot danego dnia już minął)
