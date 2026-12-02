@@ -19,8 +19,7 @@ Główne funkcjonalności systemu:
 * **Backend:** Node.js, Express.js (REST API)
 * **Baza danych i ORM:** PostgreSQL, Prisma ORM
 * **Uwierzytelnianie i bezpieczeństwo:** JSON Web Token (JWT), bcrypt
-* **Testowanie:** Jest, Supertest
-* **Kontrola wersji i środowisko:** Git, Docker (opcjonalnie dla lokalnej bazy PostgreSQL)
+* **Kontrola wersji i środowisko:** Git, Docker / Docker Compose
 
 ### Struktura projektu
 ```text
@@ -34,86 +33,100 @@ dormshare/
 ├── backend/                # Serwer aplikacyjny REST API (Node.js + Express)
 │   ├── src/
 │   │   ├── controllers/    # Logika obsługi żądań i walidacja reguł biznesowych
-│   │   ├── routes/         # Definicje endpointów API (/api/laundry, /api/loans)
+│   │   ├── routes/         # Definicje endpointów API (/api/auth, /api/laundry, /api/porter)
 │   │   ├── middlewares/    # Weryfikacja JWT i ról użytkowników
-│   │   └── server.js       # Punkt wejścia serwera
+│   │   ├── utils/          # Reguły czasowe (sloty, tydzień, przetrzymania)
+│   │   └── index.js        # Punkt wejścia serwera (API + serwowanie frontendu)
 │   ├── prisma/
 │   │   ├── schema.prisma   # Model danych (User, Resource, LaundryBooking, EquipmentLoan)
 │   │   └── seed.js         # Dane początkowe (pralki, sprzęt, konta testowe)
 │   └── package.json
-├── docker-compose.yml      # Szybkie uruchomienie lokalnej bazy PostgreSQL
+├── Dockerfile              # Obraz monolitu: build frontendu + backend serwujący SPA i API
+├── docker-compose.yml      # Aplikacja + baza PostgreSQL (docker compose up --build)
 ├── .gitignore
 └── README.md
 ```
 
 ---
 
-## 3. Wymagania środowiskowe
-Aby uruchomić projekt lokalnie na komputerze, wymagane są:
-* **Node.js** w wersji `18.x` lub nowszej (wraz z menedżerem pakietów `npm`)
-* **PostgreSQL** w wersji `15+` (zainstalowany lokalnie lub uruchomiony przez **Docker Desktop**)
-* **Git**
+## 3. Szybki start (monolit w Dockerze) — zalecane
+
+Frontend i backend działają jako **jedna aplikacja**: serwer Express udostępnia REST API pod `/api`
+oraz zbudowany frontend React pod tym samym adresem. Baza PostgreSQL działa w osobnym kontenerze.
+
+Wymagany jest tylko **Docker Desktop**.
+
+```bash
+git clone https://github.com/Gekarocketa/dormshare-system.git
+cd dormshare-system
+docker compose up --build
+```
+
+Po chwili aplikacja jest dostępna pod adresem **http://localhost:4000**.
+Przy pierwszym starcie schemat bazy tworzy się automatycznie i wgrywane są dane startowe.
+Dane są zachowywane między uruchomieniami (wolumen `postgres_data`).
+
+| Konto | E-mail | Hasło |
+|---|---|---|
+| Mieszkaniec, pokój 214 | `student214@dorm.pl` | `demo123` |
+| Mieszkaniec, pokój 105 / 312 / 408 | `student105@dorm.pl`, `student312@dorm.pl`, `student408@dorm.pl` | `demo123` |
+| Portiernia | `portier@dorm.pl` | `demo123` |
+
+Przydatne polecenia:
+```bash
+docker compose down                                   # zatrzymanie
+docker compose exec app node prisma/seed.js --reset   # przywrócenie danych startowych
+docker compose down -v                                # usunięcie bazy razem z danymi
+```
+
+W środowisku produkcyjnym ustaw własny klucz JWT: `JWT_SECRET=<długi-losowy-ciąg> docker compose up --build -d`.
 
 ---
 
-## 4. Instalacja i konfiguracja
+## 4. Uruchomienie bez Dockera (tryb deweloperski)
 
-### Krok 1: Pobranie repozytorium
+Wymagane: **Node.js 18+**, **PostgreSQL 15+** (lokalnie lub `docker compose up -d postgres`).
+
 ```bash
-git clone https://github.com/<twoja-nazwa-uzytkownika>/dormshare-psam.git
-cd dormshare-psam
-```
-
-### Krok 2: Konfiguracja bazy danych i zmiennych środowiskowych
-Jeśli korzystasz z Dockera, uruchom kontener z bazą danych PostgreSQL w głównym katalogu projektu:
-```bash
-docker compose up -d
-```
-
-Następnie w katalogu `backend/` utwórz plik `.env` na podstawie pliku `.env.example`:
-```env
-PORT=4000
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/dormshare?schema=public"
-JWT_SECRET="super_tajny_klucz_projektowy_psam"
-```
-
-### Krok 3: Instalacja zależności i migracja bazy danych (Backend)
-```bash
+# Backend
 cd backend
+cp .env.example .env          # uzupełnij DATABASE_URL i JWT_SECRET
 npm install
-npx prisma migrate dev --name init
-npx prisma db seed
-```
+npm run db:setup              # utworzenie tabel + dane startowe
+npm run dev                   # API: http://localhost:4000/api
 
-### Krok 4: Instalacja zależności (Frontend)
-```bash
-cd ../frontend
-npm install
-```
-
----
-
-## 5. Uruchomienie aplikacji
-
-Aplikację uruchamiamy w dwóch osobnych oknach terminala (lub równolegle):
-
-**1. Uruchomienie serwera Backend (API):**
-```bash
-cd backend
-npm run dev
-```
-*Serwer API będzie dostępny pod adresem:* `http://localhost:4000`
-
-**2. Uruchomienie aplikacji Frontend (React):**
-```bash
+# Frontend (drugi terminal) — z automatycznym przekierowaniem /api na backend
 cd frontend
-npm run dev
+npm install
+npm run dev                   # http://localhost:5173
 ```
-*Interfejs użytkownika będzie dostępny w przeglądarce pod adresem:* `http://localhost:5173`
+
+Wersja produkcyjna bez Dockera: `cd frontend && npm run build`, a następnie `cd backend && npm start` —
+backend udostępni zbudowany frontend z katalogu `frontend/dist` pod adresem http://localhost:4000.
 
 ---
 
-## 6. Zaimplementowana minimalna ścieżka użytkownika (MVP — Etap 5)
+## 5. REST API
+
+Wszystkie trasy poza logowaniem wymagają nagłówka `Authorization: Bearer <token>`.
+
+| Metoda | Trasa | Rola | Opis |
+|---|---|---|---|
+| POST | `/api/auth/login` | — | Logowanie (bcrypt), zwraca token JWT (WF-01) |
+| GET | `/api/auth/me` | każda | Dane zalogowanego użytkownika |
+| GET | `/api/laundry/slots?date=YYYY-MM-DD` | każda | Grafik pralek, moje rezerwacje i wypożyczenia (WF-03, WF-12) |
+| POST | `/api/laundry/bookings` | mieszkaniec | Rezerwacja slotu: konflikt, naprawa, limit 2/tydzień, brak terminów wstecznych (WF-04–06) |
+| DELETE | `/api/laundry/bookings/:id` | mieszkaniec | Anulowanie własnej rezerwacji ≥ 30 min przed startem (WF-07) |
+| GET | `/api/porter/dashboard` | portier | Ewidencja sprzętu, alerty przetrzymań > 3 h (WF-08, WF-11) |
+| POST | `/api/porter/loans/borrow` | portier | Wydanie sprzętu mieszkańcowi na 3 h (WF-09) |
+| POST | `/api/porter/loans/:id/return` | portier | Rejestracja zwrotu (WF-09) |
+| POST | `/api/porter/loans/:id/undo`, `/reopen` | portier | „Cofnij” tuż po wydaniu / zwrocie |
+| PATCH | `/api/porter/resources/:id/status` | portier | Stan techniczny: `AVAILABLE` / `MAINTENANCE` (WF-10) |
+| GET | `/api/health` | — | Stan serwera i połączenia z bazą |
+
+---
+
+## 6. Główna ścieżka użytkownika
 W aktualnej wersji projektu zaimplementowano pełny przepływ głównej operacji biznesowej (**Rezerwacja terminu prania**):
 1. Użytkownik otwiera aplikację i pobiera aktualny harmonogram dostępności pralek (`GET /api/laundry/slots`).
 2. Użytkownik wybiera wolny przedział godzinowy i klika przycisk **„Rezerwuj”**.
@@ -124,9 +137,7 @@ W aktualnej wersji projektu zaimplementowano pełny przepływ głównej operacji
 ---
 
 ## 6a. Interfejs użytkownika (Frontend)
-* **Ekran logowania** (`frontend/src/pages/LoginPage.jsx`) — walidacja e-maila i hasła, komunikaty błędów, szybki wybór konta demonstracyjnego. Sesja jest trzymana w `sessionStorage`, a przycisk **„Wyloguj”** wraca do ekranu logowania.
-  * Mieszkaniec: `student214@dorm.pl` / `demo123`
-  * Portiernia: `portier@dorm.pl` / `demo123`
+* **Ekran logowania** (`frontend/src/pages/LoginPage.jsx`) — logowanie przez `POST /api/auth/login`, walidacja formularza, komunikaty błędów, szybki wybór konta testowego. Token JWT jest trzymany w `sessionStorage`; po wygaśnięciu sesji aplikacja wraca do ekranu logowania. Widok (mieszkaniec / portiernia) wynika wyłącznie z roli konta.
 * **Tygodniowy pasek dni** (`frontend/src/components/WeekStrip.jsx`) nad grafikiem pralni — 7 kolejnych dni z liczbą wolnych terminów i znacznikiem własnej rezerwacji; na telefonie przewijany poziomo.
 
 ---
