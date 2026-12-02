@@ -26,8 +26,8 @@ System wspomagający rezerwację pralni oraz ewidencję wyposażenia wspólnego 
 | Osoba | Obszar |
 |---|---|
 | Yevhen Zaimenko | Backend, architektura REST API, logika biznesowa rezerwacji i autoryzacja |
-| Ihor Komanov | Frontend, UI/UX, widok kalendarza i panel mieszkańca, integracja frontend–backend, testy, dokumentacja |
+| Ihor Komanov | Frontend, UI/UX, widok kalendarza i panel mieszkańca, integracja frontend–backend |
 | Pavel Dzehilevich | Projekt relacyjnej bazy danych, model Prisma ORM, migracje oraz panel portierni |
-
+| Dzmitry Vodzich — Moduł statusów i raportów, scenariusze testowe, testy API oraz koordynacja dokumentacji. |
 > Diagramy w dokumentacji zapisane są w składni [Mermaid](https://mermaid.js.org/) — GitHub
 > wyświetla je automatycznie jako grafiki.
