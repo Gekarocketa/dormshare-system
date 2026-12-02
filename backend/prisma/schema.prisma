@@ -13,6 +13,7 @@ model User {
   password_hash String
   full_name     String
   room_number   String
+  phone         String?
   role          String   // "STUDENT" | "PORTER"
   created_at    DateTime @default(now())
 
@@ -45,6 +46,7 @@ model LaundryBooking {
   resource Resource @relation(fields: [resource_id], references: [id], onDelete: Cascade)
 
   @@index([booking_date, resource_id, time_slot])
+  @@index([user_id, status, booking_date])
 }
 
 model EquipmentLoan {
@@ -60,5 +62,8 @@ model EquipmentLoan {
   user     User     @relation("StudentLoans", fields: [user_id], references: [id], onDelete: Cascade)
   resource Resource @relation(fields: [resource_id], references: [id], onDelete: Cascade)
   porter   User     @relation("PorterLoans", fields: [porter_id], references: [id], onDelete: Cascade)
+
+  @@index([resource_id, status])
+  @@index([user_id, status])
 }
 

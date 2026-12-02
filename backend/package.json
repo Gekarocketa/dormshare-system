@@ -1,26 +1,30 @@
 {
   "name": "dormshare-backend",
   "version": "1.0.0",
-  "description": "DormShare MVP Backend (Express + Prisma + PostgreSQL)",
+  "description": "DormShare — monolit: REST API (Express + Prisma + PostgreSQL) + frontend React",
   "main": "src/index.js",
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "seed": "node prisma/seed.js",
-    "prisma:generate": "prisma generate",
-    "prisma:push": "prisma db push"
+    "db:push": "prisma db push",
+    "db:setup": "prisma db push && node prisma/seed.js",
+    "db:reset": "prisma db push && node prisma/seed.js --reset",
+    "prisma:generate": "prisma generate"
   },
   "prisma": {
     "seed": "node prisma/seed.js"
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
+    "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
-    "express": "^4.21.1"
-  },
-  "devDependencies": {
+    "express": "^4.21.1",
+    "jsonwebtoken": "^9.0.3",
     "prisma": "^5.22.0"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
-

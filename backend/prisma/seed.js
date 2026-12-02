@@ -1,200 +1,149 @@
+/**
+ * Dane startowe DormShare.
+ *
+ *   node prisma/seed.js           — wypełnia bazę tylko wtedy, gdy jest pusta (bezpieczne przy każdym starcie)
+ *   node prisma/seed.js --reset   — czyści bazę i wgrywa dane od nowa
+ *
+ * Hasło do wszystkich kont: wartość SEED_PASSWORD (domyślnie "demo123").
+ */
+require('dotenv').config();
+const bcrypt = require('bcryptjs');
 const { PrismaClient } = require('@prisma/client');
 
 const prisma = new PrismaClient();
+const RESET = process.argv.includes('--reset');
+const SEED_PASSWORD = process.env.SEED_PASSWORD || 'demo123';
 
-function getTodayDateString() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
+function toDateString(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
 
+const HOUR = 60 * 60 * 1000;
+
 async function main() {
-  console.log('Rozpoczynanie seedowania bazy danych DormShare...');
+  const existingUsers = await prisma.user.count();
+  if (existingUsers > 0 && !RESET) {
+    console.log(
+      `[seed] Baza zawiera już dane (${existingUsers} użytkowników) — pomijam. Użyj "npm run db:reset", aby wgrać dane od nowa.`
+    );
+    return;
+  }
+
+  console.log('[seed] Wgrywanie danych startowych DormShare...');
 
   await prisma.equipmentLoan.deleteMany();
   await prisma.laundryBooking.deleteMany();
   await prisma.resource.deleteMany();
   await prisma.user.deleteMany();
 
-  // 1. Tworzenie użytkowników: 4 pokoje studenckie (105, 214, 312, 408) + 1 portier
-  const student105 = await prisma.user.create({
-    data: {
-      email: 'student105@dorm.pl',
-      password_hash: 'hashed_demo_pass_105',
-      full_name: 'Marek Nowak',
-      room_number: '105',
-      role: 'STUDENT',
-    },
-  });
+  const password_hash = await bcrypt.hash(SEED_PASSWORD, 10);
 
-  const student214 = await prisma.user.create({
-    data: {
-      email: 'student214@dorm.pl',
-      password_hash: 'hashed_demo_pass_214',
-      full_name: 'Yevhen Zaimenko',
-      room_number: '214',
-      role: 'STUDENT',
-    },
-  });
+  // 1. Użytkownicy: 4 pokoje studenckie + portier
+  const users = [];
+  for (const data of [
+      { email: 'student105@dorm.pl', full_name: 'Marek Nowak', room_number: '105', phone: '+48 604 118 105', role: 'STUDENT' },
+      { email: 'student214@dorm.pl', full_name: 'Yevhen Zaimenko', room_number: '214', phone: '+48 512 340 214', role: 'STUDENT' },
+      { email: 'student312@dorm.pl', full_name: 'Anna Wiśniewska', room_number: '312', phone: '+48 509 772 312', role: 'STUDENT' },
+      { email: 'student408@dorm.pl', full_name: 'Piotr Zieliński', room_number: '408', phone: '+48 791 440 408', role: 'STUDENT' },
+      { email: 'portier@dorm.pl', full_name: 'Jan Kowalski', room_number: 'Portiernia', phone: null, role: 'PORTER' },
+  ]) {
+    // Kolejno, aby identyfikatory były przewidywalne (1–4 mieszkańcy, 5 portier)
+    users.push(await prisma.user.create({ data: { ...data, password_hash } }));
+  }
+  const [student105, student214, student312, student408, porter] = users;
 
-  const student312 = await prisma.user.create({
-    data: {
-      email: 'student312@dorm.pl',
-      password_hash: 'hashed_demo_pass_312',
-      full_name: 'Anna Wiśniewska',
-      room_number: '312',
-      role: 'STUDENT',
-    },
-  });
-
-  const student408 = await prisma.user.create({
-    data: {
-      email: 'student408@dorm.pl',
-      password_hash: 'hashed_demo_pass_408',
-      full_name: 'Piotr Zieliński',
-      room_number: '408',
-      role: 'STUDENT',
-    },
-  });
-
-  const porter = await prisma.user.create({
-    data: {
-      email: 'portier@dorm.pl',
-      password_hash: 'hashed_demo_pass_porter',
-      full_name: 'Jan Kowalski',
-      room_number: 'Portiernia',
-      role: 'PORTER',
-    },
-  });
-
-  // 2. Tworzenie pralek (3 sztuki)
+  // 2. Pralki (3 sztuki, jedna w naprawie)
   const pralka1 = await prisma.resource.create({
-    data: {
-      name: 'Pralka #1',
-      category: 'WASHING_MACHINE',
-      status: 'AVAILABLE',
-      description: 'Pralka automatyczna Bosch 8 kg — parter, pralnia główna',
-    },
+    data: { name: 'Pralka #1', category: 'WASHING_MACHINE', status: 'AVAILABLE', description: 'Pralka automatyczna Bosch 8 kg — parter, pralnia główna' },
+  });
+  await prisma.resource.create({
+    data: { name: 'Pralka #2', category: 'WASHING_MACHINE', status: 'AVAILABLE', description: 'Pralka automatyczna Bosch 8 kg — parter, pralnia główna' },
+  });
+  await prisma.resource.create({
+    data: { name: 'Pralka #3', category: 'WASHING_MACHINE', status: 'MAINTENANCE', description: 'Awaria pompy odpływowej — zgłoszono serwis techniczny' },
   });
 
-  const pralka2 = await prisma.resource.create({
-    data: {
-      name: 'Pralka #2',
-      category: 'WASHING_MACHINE',
-      status: 'AVAILABLE',
-      description: 'Pralka automatyczna Bosch 8 kg — parter, pralnia główna',
-    },
+  // 3. Sprzęt na portierni
+  await prisma.resource.create({
+    data: { name: 'Odkurzacz #1', category: 'EQUIPMENT', status: 'AVAILABLE', description: 'Odkurzacz bezworkowy Philips PowerPro Compact' },
   });
-
-  const pralka3 = await prisma.resource.create({
-    data: {
-      name: 'Pralka #3',
-      category: 'WASHING_MACHINE',
-      status: 'MAINTENANCE',
-      description: 'Awaria pompy odpływowej — zgłoszono serwis techniczny',
-    },
-  });
-
-  // 3. Tworzenie sprzętu na portierni (4 sztuki)
-  const odkurzacz1 = await prisma.resource.create({
-    data: {
-      name: 'Odkurzacz #1',
-      category: 'EQUIPMENT',
-      status: 'AVAILABLE',
-      description: 'Odkurzacz bezworkowy Philips PowerPro Compact',
-    },
-  });
-
   const odkurzacz2 = await prisma.resource.create({
-    data: {
-      name: 'Odkurzacz #2',
-      category: 'EQUIPMENT',
-      status: 'BORROWED',
-      description: 'Odkurzacz workowy Zelmer Odyssey',
-    },
+    data: { name: 'Odkurzacz #2', category: 'EQUIPMENT', status: 'BORROWED', description: 'Odkurzacz workowy Zelmer Odyssey' },
   });
-
   const zelazko1 = await prisma.resource.create({
-    data: {
-      name: 'Żelazko #1',
-      category: 'EQUIPMENT',
-      status: 'AVAILABLE',
-      description: 'Żelazko parowe Tefal + deska do prasowania',
-    },
+    data: { name: 'Żelazko #1', category: 'EQUIPMENT', status: 'BORROWED', description: 'Żelazko parowe Tefal + deska do prasowania' },
   });
-
   const blacha1 = await prisma.resource.create({
-    data: {
-      name: 'Blacha do pieczenia #1',
-      category: 'EQUIPMENT',
-      status: 'AVAILABLE',
-      description: 'Zestaw blach do piekarnika w kuchni wspólnej',
-    },
+    data: { name: 'Blacha do pieczenia #1', category: 'EQUIPMENT', status: 'AVAILABLE', description: 'Zestaw blach do piekarnika w kuchni wspólnej' },
   });
 
-  // 4. Rezerwacje prania na dzisiejszą datę (pokazujące wszystkie stany)
-  const today = getTodayDateString();
+  const now = new Date();
+  const yesterday = new Date(now.getTime() - 24 * HOUR);
 
-  // Cudza rezerwacja (Pokój 105)
-  await prisma.laundryBooking.create({
-    data: {
-      user_id: student105.id,
-      resource_id: pralka1.id,
-      booking_date: today,
-      time_slot: '14:00 - 16:00',
-      status: 'ACTIVE',
-    },
-  });
-
-  // Własna rezerwacja (Pokój 214 — główny użytkownik demo)
+  // 4. Historia mieszkańca 214: zakończona rezerwacja pralki z wczoraj (grafik na dziś i kolejne dni jest wolny)
   await prisma.laundryBooking.create({
     data: {
       user_id: student214.id,
-      resource_id: pralka2.id,
-      booking_date: today,
-      time_slot: '18:00 - 20:00',
-      status: 'ACTIVE',
+      resource_id: pralka1.id,
+      booking_date: toDateString(yesterday),
+      time_slot: '16:00 - 18:00',
+      status: 'COMPLETED',
     },
   });
 
-  // Druga cudza rezerwacja (Pokój 312)
-  await prisma.laundryBooking.create({
-    data: {
-      user_id: student312.id,
-      resource_id: pralka2.id,
-      booking_date: today,
-      time_slot: '20:00 - 22:00',
-      status: 'ACTIVE',
-    },
-  });
-
-  // 5. Przetrzymane wypożyczenie: Odkurzacz #2 — Pokój 408 (wydano 3h 45min temu, due_at = wydano + 3h, opóźnienie 45 min)
-  const now = new Date();
-  const borrowedAt408 = new Date(now.getTime() - (3 * 60 + 45) * 60 * 1000);
-  const dueAt408 = new Date(borrowedAt408.getTime() + 3 * 60 * 60 * 1000);
-
+  // 5. Wypożyczenia sprzętu
+  // a) Przetrzymanie: Odkurzacz #2 — Pokój 408 (wydano 3h 45min temu → alert dla portiera, WF-11)
+  const borrowed408 = new Date(now.getTime() - 3.75 * HOUR);
   await prisma.equipmentLoan.create({
     data: {
       user_id: student408.id,
       resource_id: odkurzacz2.id,
       porter_id: porter.id,
-      borrowed_at: borrowedAt408,
-      due_at: dueAt408,
+      borrowed_at: borrowed408,
+      due_at: new Date(borrowed408.getTime() + 3 * HOUR),
       status: 'OVERDUE',
     },
   });
 
-  console.log('Seedowanie zakończone pomyślnie!', {
-    rooms: [student105.room_number, student214.room_number, student312.room_number, student408.room_number],
-    initialBookingDate: today,
+  // b) Aktywne wypożyczenie w terminie: Żelazko #1 — Pokój 214 (wydano godzinę temu)
+  const borrowed214 = new Date(now.getTime() - 1 * HOUR);
+  await prisma.equipmentLoan.create({
+    data: {
+      user_id: student214.id,
+      resource_id: zelazko1.id,
+      porter_id: porter.id,
+      borrowed_at: borrowed214,
+      due_at: new Date(borrowed214.getTime() + 3 * HOUR),
+      status: 'ACTIVE',
+    },
   });
+
+  // c) Historia: zwrócona blacha (Pokój 214, wczoraj) — widoczna w sekcji „Moje rezerwacje i wypożyczenia”
+  const borrowedBlacha = new Date(yesterday.getTime() - 2 * HOUR);
+  await prisma.equipmentLoan.create({
+    data: {
+      user_id: student214.id,
+      resource_id: blacha1.id,
+      porter_id: porter.id,
+      borrowed_at: borrowedBlacha,
+      due_at: new Date(borrowedBlacha.getTime() + 3 * HOUR),
+      returned_at: new Date(borrowedBlacha.getTime() + 2 * HOUR),
+      status: 'RETURNED',
+    },
+  });
+
+  console.log('[seed] Gotowe. Konta (hasło: %s):', SEED_PASSWORD);
+  [student105, student214, student312, student408, porter].forEach((u) =>
+    console.log(`  - ${u.email} (${u.role === 'PORTER' ? 'Portiernia' : `Pokój ${u.room_number}`})`)
+  );
 }
 
 main()
   .catch((e) => {
-    console.error('Błąd podczas seedowania bazy danych:', e);
+    console.error('[seed] Błąd podczas wgrywania danych:', e);
     process.exit(1);
   })
   .finally(async () => {

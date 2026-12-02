@@ -1,166 +1,104 @@
 const prisma = require('../db');
+const {
+  TIME_SLOTS,
+  getTodayDateString,
+  getWeekRange,
+  getSlotBounds,
+  completePastBookings,
+  syncOverdueLoans,
+  decorateLoan,
+} = require('../utils/time');
 
-const TIME_SLOTS = [
-  '14:00 - 16:00',
-  '16:00 - 18:00',
-  '18:00 - 20:00',
-  '20:00 - 22:00',
-];
+const WEEKLY_LIMIT = 2;
+const CANCEL_MIN_MINUTES_BEFORE_START = 30;
 
-function getTodayDateString() {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function formatUtcDateString(date) {
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(date.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+class HttpError extends Error {
+  constructor(statusCode, message) {
+    super(message);
+    this.statusCode = statusCode;
+  }
 }
 
 /**
- * Oblicza początek (poniedziałek) i koniec (niedziela) tygodnia kalendarzowego
- * dla podanej daty w formacie "YYYY-MM-DD".
- */
-function getWeekRange(dateString) {
-  const [year, month, day] = dateString.split('-').map(Number);
-  const target = new Date(Date.UTC(year, month - 1, day));
-  const dayOfWeek = target.getUTCDay(); // 0 = niedziela, 1 = poniedziałek, ...
-  const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-
-  const monday = new Date(target);
-  monday.setUTCDate(target.getUTCDate() + diffToMonday);
-
-  const sunday = new Date(monday);
-  sunday.setUTCDate(monday.getUTCDate() + 6);
-
-  return {
-    weekStart: formatUtcDateString(monday),
-    weekEnd: formatUtcDateString(sunday),
-  };
-}
-
-
-/**
- * Synchronizuje status przeterminowanych wypożyczeń na podstawie due_at (= wydano + 3h)
- * względem aktualnego czasu, aby oba widoki (Mieszkaniec i Portiernia) miały identyczny stan.
- */
-async function syncOverdueLoans() {
-  const now = new Date();
-  await prisma.equipmentLoan.updateMany({
-    where: {
-      status: 'ACTIVE',
-      due_at: { lt: now },
-    },
-    data: {
-      status: 'OVERDUE',
-    },
-  });
-}
-
-/**
- * GET /api/laundry/slots?date=YYYY-MM-DD&userId=...
+ * GET /api/laundry/slots?date=YYYY-MM-DD
+ * Grafik pralek na wybrany dzień + dane zalogowanego mieszkańca (WF-03, WF-12).
  */
 async function getLaundrySlots(req, res) {
   try {
-    await syncOverdueLoans();
+    await Promise.all([completePastBookings(), syncOverdueLoans()]);
 
     const rawDate = typeof req.query.date === 'string' ? req.query.date : '';
     const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTodayDateString();
-    const { weekStart, weekEnd } = getWeekRange(date);
-    const requestedUserId = req.query.userId ? Number(req.query.userId) : null;
+    const { weekStart, weekEnd } = getWeekRange(getTodayDateString());
+    const currentUser = req.user;
+    const isStudent = currentUser.role === 'STUDENT';
 
-    let currentUser = null;
-    if (requestedUserId) {
-      currentUser = await prisma.user.findUnique({ where: { id: requestedUserId } });
-    }
-    if (!currentUser) {
-      currentUser = await prisma.user.findFirst({
-        where: { room_number: '214', role: 'STUDENT' },
-      });
-    }
-    if (!currentUser) {
-      currentUser = await prisma.user.findFirst({
-        where: { role: 'STUDENT' },
-      });
-    }
-
-    const washingMachines = await prisma.resource.findMany({
-      where: { category: 'WASHING_MACHINE' },
-      orderBy: { id: 'asc' },
-    });
-
-    const bookings = await prisma.laundryBooking.findMany({
-      where: {
-        booking_date: date,
-        status: 'ACTIVE',
-      },
-      include: {
-        user: {
-          select: {
-            id: true,
-            full_name: true,
-            room_number: true,
-          },
+    const [washingMachines, bookings] = await Promise.all([
+      prisma.resource.findMany({
+        where: { category: 'WASHING_MACHINE' },
+        orderBy: { id: 'asc' },
+      }),
+      prisma.laundryBooking.findMany({
+        where: { booking_date: date, status: 'ACTIVE' },
+        include: {
+          user: { select: { id: true, full_name: true, room_number: true } },
+          resource: { select: { id: true, name: true } },
         },
-        resource: {
-          select: {
-            id: true,
-            name: true,
-          },
-        },
-      },
-      orderBy: { id: 'asc' },
-    });
+        orderBy: { id: 'asc' },
+      }),
+    ]);
 
-    const userActiveBookingsCount = currentUser
+    // Limit liczony dla bieżącego tygodnia kalendarzowego (WF-06)
+    const userActiveBookingsCount = isStudent
       ? await prisma.laundryBooking.count({
           where: {
             user_id: currentUser.id,
             status: 'ACTIVE',
-            booking_date: {
-              gte: weekStart,
-              lte: weekEnd,
-            },
+            booking_date: { gte: weekStart, lte: weekEnd },
           },
         })
       : 0;
 
-    // Pobierz również wszystkie rezerwacje bieżącego użytkownika (do sekcji "Moje rezerwacje i wypożyczenia")
-    const userBookings = currentUser
-      ? await prisma.laundryBooking.findMany({
-          where: { user_id: currentUser.id },
-          include: {
-            resource: {
-              select: { id: true, name: true },
-            },
-          },
-          orderBy: [{ booking_date: 'desc' }, { time_slot: 'asc' }],
-          take: 6,
-        })
-      : [];
+    // Sekcja "Moje rezerwacje i wypożyczenia": nadchodzące + ostatnie zakończone (WF-12)
+    let userBookings = [];
+    let userLoans = [];
+    if (isStudent) {
+      const [upcoming, past, activeLoans, returnedLoans] = await Promise.all([
+        prisma.laundryBooking.findMany({
+          where: { user_id: currentUser.id, status: 'ACTIVE' },
+          include: { resource: { select: { id: true, name: true } } },
+          orderBy: [{ booking_date: 'asc' }, { time_slot: 'asc' }],
+        }),
+        prisma.laundryBooking.findMany({
+          where: { user_id: currentUser.id, status: 'COMPLETED' },
+          include: { resource: { select: { id: true, name: true } } },
+          orderBy: [{ booking_date: 'desc' }, { time_slot: 'desc' }],
+          take: 3,
+        }),
+        prisma.equipmentLoan.findMany({
+          where: { user_id: currentUser.id, status: { in: ['ACTIVE', 'OVERDUE'] } },
+          include: { resource: { select: { id: true, name: true, description: true } } },
+          orderBy: { borrowed_at: 'desc' },
+        }),
+        prisma.equipmentLoan.findMany({
+          where: { user_id: currentUser.id, status: 'RETURNED' },
+          include: { resource: { select: { id: true, name: true, description: true } } },
+          orderBy: { returned_at: 'desc' },
+          take: 3,
+        }),
+      ]);
+      userBookings = [...upcoming, ...past];
+      const nowMs = Date.now();
+      userLoans = [...activeLoans, ...returnedLoans].map((loan) => decorateLoan(loan, nowMs));
+    }
 
     const equipmentRaw = await prisma.resource.findMany({
       where: { category: 'EQUIPMENT' },
       orderBy: { id: 'asc' },
       include: {
         equipment_loans: {
-          where: {
-            status: { in: ['ACTIVE', 'OVERDUE'] },
-          },
-          include: {
-            user: {
-              select: {
-                id: true,
-                full_name: true,
-                room_number: true,
-              },
-            },
-          },
+          where: { status: { in: ['ACTIVE', 'OVERDUE'] } },
+          include: { user: { select: { id: true, full_name: true, room_number: true } } },
           orderBy: { borrowed_at: 'desc' },
           take: 1,
         },
@@ -170,21 +108,13 @@ async function getLaundrySlots(req, res) {
     const nowMs = Date.now();
     const equipment = equipmentRaw.map((item) => {
       const rawLoan = item.equipment_loans[0] || null;
-      let activeLoan = null;
-      if (rawLoan && item.status === 'BORROWED') {
-        const isOverdue = new Date(rawLoan.due_at).getTime() < nowMs || rawLoan.status === 'OVERDUE';
-        activeLoan = {
-          ...rawLoan,
-          status: isOverdue ? 'OVERDUE' : 'ACTIVE',
-        };
-      }
       return {
         id: item.id,
         name: item.name,
         category: item.category,
         status: item.status,
         description: item.description,
-        activeLoan,
+        activeLoan: rawLoan && item.status === 'BORROWED' ? decorateLoan(rawLoan, nowMs) : null,
       };
     });
 
@@ -194,7 +124,8 @@ async function getLaundrySlots(req, res) {
       currentUser,
       userActiveBookingsCount,
       userBookings,
-      weeklyLimit: 2,
+      userLoans,
+      weeklyLimit: WEEKLY_LIMIT,
       washingMachines,
       bookings,
       equipment,
@@ -209,11 +140,11 @@ async function getLaundrySlots(req, res) {
 
 /**
  * POST /api/laundry/bookings
- * Body: { userId, resourceId, bookingDate, timeSlot }
+ * Body: { resourceId, bookingDate, timeSlot } — rezerwacja zawsze na zalogowanego mieszkańca (WF-04).
  */
 async function createLaundryBooking(req, res) {
   try {
-    const { userId, resourceId, bookingDate, timeSlot } = req.body;
+    const { resourceId, bookingDate, timeSlot } = req.body || {};
 
     if (!resourceId || !bookingDate || !timeSlot) {
       return res.status(400).json({
@@ -225,9 +156,7 @@ async function createLaundryBooking(req, res) {
     const normalizedSlot = String(timeSlot);
 
     if (!TIME_SLOTS.includes(normalizedSlot)) {
-      return res.status(400).json({
-        message: 'Nieprawidłowy przedział godzinowy',
-      });
+      return res.status(400).json({ message: 'Nieprawidłowy przedział godzinowy' });
     }
 
     if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
@@ -236,105 +165,72 @@ async function createLaundryBooking(req, res) {
       });
     }
 
-    const endTime = normalizedSlot.split(' - ')[1].trim();
-    const slotEnd = new Date(`${normalizedDate}T${endTime}:00`);
+    const { end: slotEnd } = getSlotBounds(normalizedDate, normalizedSlot);
     if (
       normalizedDate < getTodayDateString() ||
       Number.isNaN(slotEnd.getTime()) ||
       slotEnd.getTime() <= Date.now()
     ) {
-      return res.status(422).json({
-        message: 'Nie można dokonać rezerwacji na termin wsteczny',
-      });
+      return res.status(422).json({ message: 'Nie można dokonać rezerwacji na termin wsteczny' });
     }
 
+    await completePastBookings();
     const { weekStart, weekEnd } = getWeekRange(normalizedDate);
+    const userId = req.user.id;
 
     const result = await prisma.$transaction(async (tx) => {
-      let user = null;
-      if (userId) {
-        user = await tx.user.findUnique({ where: { id: Number(userId) } });
-      }
-      if (!user) {
-        user = await tx.user.findFirst({ where: { room_number: '214', role: 'STUDENT' } });
-      }
-      if (!user) {
-        const err = new Error('Nie znaleziono użytkownika.');
-        err.statusCode = 404;
-        throw err;
-      }
-
-      const resource = await tx.resource.findUnique({
-        where: { id: Number(resourceId) },
-      });
+      const resource = await tx.resource.findUnique({ where: { id: Number(resourceId) } });
 
       if (!resource || resource.category !== 'WASHING_MACHINE') {
-        const err = new Error('Wybrana pralka nie istnieje.');
-        err.statusCode = 404;
-        throw err;
+        throw new HttpError(404, 'Wybrana pralka nie istnieje.');
       }
 
+      // WF-05 / WF-10: pralka w naprawie jest wyłączona z rezerwacji
       if (resource.status !== 'AVAILABLE') {
-        const err = new Error('Wybrana pralka jest w naprawie');
-        err.statusCode = 422;
-        throw err;
+        throw new HttpError(422, 'Wybrana pralka jest w naprawie');
       }
 
+      // WF-06: maks. 2 aktywne rezerwacje w tygodniu kalendarzowym
       const activeBookingsCount = await tx.laundryBooking.count({
         where: {
-          user_id: user.id,
+          user_id: userId,
           status: 'ACTIVE',
-          booking_date: {
-            gte: weekStart,
-            lte: weekEnd,
-          },
+          booking_date: { gte: weekStart, lte: weekEnd },
         },
       });
 
-      if (activeBookingsCount >= 2) {
-        const err = new Error('Przekroczono limit 2 rezerwacji w tygodniu');
-        err.statusCode = 422;
-        throw err;
+      if (activeBookingsCount >= WEEKLY_LIMIT) {
+        throw new HttpError(422, `Przekroczono limit ${WEEKLY_LIMIT} rezerwacji w tygodniu`);
       }
 
+      // WF-05: termin zajęty przez innego użytkownika
       const conflictingBooking = await tx.laundryBooking.findFirst({
         where: {
-          resource_id: Number(resourceId),
-          booking_date: String(bookingDate),
-          time_slot: String(timeSlot),
+          resource_id: resource.id,
+          booking_date: normalizedDate,
+          time_slot: normalizedSlot,
           status: 'ACTIVE',
         },
       });
 
       if (conflictingBooking) {
-        const err = new Error('Wybrany termin został właśnie zajęty przez innego mieszkańca');
-        err.statusCode = 409;
-        throw err;
+        throw new HttpError(409, 'Wybrany termin został właśnie zajęty przez innego mieszkańca');
       }
 
-      
-      const createdBooking = await tx.laundryBooking.create({
+      return tx.laundryBooking.create({
         data: {
-          user_id: user.id,
-          resource_id: Number(resourceId),
-          booking_date: String(bookingDate),
-          time_slot: String(timeSlot),
+          user_id: userId,
+          resource_id: resource.id,
+          booking_date: normalizedDate,
+          time_slot: normalizedSlot,
           status: 'ACTIVE',
         },
         include: {
-          user: {
-            select: {
-              id: true,
-              full_name: true,
-              room_number: true,
-            },
-          },
-          resource: true,
+          user: { select: { id: true, full_name: true, room_number: true } },
+          resource: { select: { id: true, name: true } },
         },
       });
-
-      return createdBooking;
-    });
+    }, { isolationLevel: 'Serializable' });
 
     return res.status(201).json({
       message: 'Rezerwacja została pomyślnie zapisana',
@@ -343,6 +239,12 @@ async function createLaundryBooking(req, res) {
   } catch (error) {
     if (error.statusCode) {
       return res.status(error.statusCode).json({ message: error.message });
+    }
+    // Konflikt równoległych transakcji (dwie osoby rezerwują ten sam slot w tej samej chwili)
+    if (error.code === 'P2034') {
+      return res.status(409).json({
+        message: 'Wybrany termin został właśnie zajęty przez innego mieszkańca',
+      });
     }
     console.error('Błąd w POST /api/laundry/bookings:', error);
     return res.status(500).json({
@@ -353,6 +255,7 @@ async function createLaundryBooking(req, res) {
 
 /**
  * DELETE /api/laundry/bookings/:id
+ * Mieszkaniec może anulować wyłącznie własną rezerwację, najpóźniej 30 min przed startem (WF-07).
  */
 async function cancelLaundryBooking(req, res) {
   try {
@@ -362,30 +265,26 @@ async function cancelLaundryBooking(req, res) {
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const existing = await tx.laundryBooking.findUnique({
-        where: { id: bookingId },
-      });
+      const existing = await tx.laundryBooking.findUnique({ where: { id: bookingId } });
 
       if (!existing) {
-        const err = new Error('Nie znaleziono rezerwacji o podanym ID.');
-        err.statusCode = 404;
-        throw err;
+        throw new HttpError(404, 'Nie znaleziono rezerwacji o podanym ID.');
+      }
+
+      if (existing.user_id !== req.user.id) {
+        throw new HttpError(403, 'Możesz anulować tylko własne rezerwacje.');
       }
 
       if (existing.status !== 'ACTIVE') {
-        const err = new Error('Rezerwacja została już anulowana');
-        err.statusCode = 400;
-        throw err;
+        throw new HttpError(400, 'Rezerwacja została już anulowana lub zakończona.');
       }
 
-      const startTime = existing.time_slot.split(' - ')[0].trim();
-      const slotStart = new Date(`${existing.booking_date}T${startTime}:00`);
-      if (slotStart.getTime() - Date.now() < 30 * 60 * 1000) {
-        const err = new Error(
+      const { start } = getSlotBounds(existing.booking_date, existing.time_slot);
+      if (start.getTime() - Date.now() < CANCEL_MIN_MINUTES_BEFORE_START * 60 * 1000) {
+        throw new HttpError(
+          422,
           'Rezerwację można anulować najpóźniej na 30 minut przed jej rozpoczęciem'
         );
-        err.statusCode = 422;
-        throw err;
       }
 
       return tx.laundryBooking.update({
