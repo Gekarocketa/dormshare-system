@@ -19,6 +19,7 @@ Główne funkcjonalności systemu:
 * **Backend:** Node.js, Express.js (REST API)
 * **Baza danych i ORM:** PostgreSQL, Prisma ORM
 * **Uwierzytelnianie i bezpieczeństwo:** JSON Web Token (JWT), bcrypt
+* **Testowanie:** Jest, Supertest (backend), Vitest, Testing Library (frontend)
 * **Kontrola wersji i środowisko:** Git, Docker / Docker Compose
 
 ### Struktura projektu
@@ -40,7 +41,9 @@ dormshare/
 │   ├── prisma/
 │   │   ├── schema.prisma   # Model danych (User, Resource, LaundryBooking, EquipmentLoan)
 │   │   └── seed.js         # Dane początkowe (pralki, sprzęt, konta testowe)
+│   ├── tests/              # Testy jednostkowe i integracyjne API (Jest + Supertest)
 │   └── package.json
+├── docs/                   # Dokumentacja techniczna (architektura, API, baza, testy)
 ├── Dockerfile              # Obraz monolitu: build frontendu + backend serwujący SPA i API
 ├── docker-compose.yml      # Aplikacja + baza PostgreSQL (docker compose up --build)
 ├── .gitignore
@@ -71,6 +74,9 @@ Dane są zachowywane między uruchomieniami (wolumen `postgres_data`).
 | Mieszkaniec, pokój 214 | `student214@dorm.pl` | `demo123` |
 | Mieszkaniec, pokój 105 / 312 / 408 | `student105@dorm.pl`, `student312@dorm.pl`, `student408@dorm.pl` | `demo123` |
 | Portiernia | `portier@dorm.pl` | `demo123` |
+
+Na macOS można też użyć skryptów uruchamianych dwuklikiem: **`DormShare - start.command`**,
+`DormShare - stop.command`, `DormShare - reset danych.command`.
 
 Przydatne polecenia:
 ```bash
@@ -136,13 +142,30 @@ W aktualnej wersji projektu zaimplementowano pełny przepływ głównej operacji
 
 ---
 
-## 6a. Interfejs użytkownika (Frontend)
-* **Ekran logowania** (`frontend/src/pages/LoginPage.jsx`) — logowanie przez `POST /api/auth/login`, walidacja formularza, komunikaty błędów, szybki wybór konta testowego. Token JWT jest trzymany w `sessionStorage`; po wygaśnięciu sesji aplikacja wraca do ekranu logowania. Widok (mieszkaniec / portiernia) wynika wyłącznie z roli konta.
-* **Tygodniowy pasek dni** (`frontend/src/components/WeekStrip.jsx`) nad grafikiem pralni — 7 kolejnych dni z liczbą wolnych terminów i znacznikiem własnej rezerwacji; na telefonie przewijany poziomo.
+## 7. Testy
+
+109 testów automatycznych: backend (Jest + Supertest na prawdziwej bazie PostgreSQL) oraz frontend
+(Vitest + Testing Library). Testy korzystają z osobnej bazy `dormshare_test`.
+
+```bash
+docker compose --profile test run --rm --build tests      # wszystkie testy w Dockerze
+```
+Na macOS: dwuklik **`DormShare - testy.command`** (raport zapisywany w `test-results/`).
+Lokalnie: `cd backend && npm test`, `cd frontend && npm test`.
+
+Strategia, katalog przypadków testowych i raport: [docs/07-testy.md](docs/07-testy.md).
 
 ---
 
-## 7. Autorzy i podział ról w zespole
+## 8. Dokumentacja
+
+Pełna dokumentacja techniczna znajduje się w katalogu [`docs/`](docs/README.md):
+architektura, baza danych (ERD), REST API, macierz realizacji wymagań WF-01…WF-13,
+instrukcja użytkownika ze zrzutami ekranu, uruchomienie i utrzymanie, testy.
+
+---
+
+## 9. Autorzy i podział ról w zespole
 
 * **Yevhen Zaimenko** — Backend, architektura REST API, logika biznesowa rezerwacji i autoryzacja.
 * **Ihor Komanov** — Frontend, interfejs użytkownika (UI/UX), responsywny widok kalendarza i panel mieszkańca.
